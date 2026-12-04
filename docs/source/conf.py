@@ -20,6 +20,7 @@ release = '0.0'
 
 extensions = [
     'sphinx.ext.autodoc',
+    'sphinx.ext.mathjax',
 ]
 
 templates_path = ['_templates']
@@ -36,8 +37,10 @@ mathjax3_config = {
     'tex': {
         'macros': {
             'vector': [r'\boldsymbol{\mathbf{#1}}', 1],     # \myvector{v}
-        }
-    }
+        },
+        'packages': {'[+]': ['mathtools']}
+    },
+    'loader': {'load': ['[tex]/mathtools']},
 }
 
 # -- Options for HTML output -------------------------------------------------

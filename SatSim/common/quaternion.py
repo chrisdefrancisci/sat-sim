@@ -13,11 +13,11 @@ def cross_prod_matrix(v: np.ndarray) -> np.ndarray:
     
     .. math::
         [\vector{v} \times] \equiv
-        \begin{bmatrix}
+        \begin{bmatrix*}[r]
              0   & -v_3  &  v_2 \\
              v_3 &  0    & -v_1 \\
             -v_2 &  v_1  &  0 \\
-        \end{bmatrix}
+        \end{bmatrix*}
     
     :see also: Markley & Crassidis, Eq A.1, pg 345
     :param v: Input vector.
@@ -154,9 +154,6 @@ class Quaternion:
     def scalar(self, other):
         self._q[3, :] = other
 
-    def angle(self) -> float:
-        return 2 * math.acos(np.abs(self.scalar.item()))
-
     def conj(self) -> 'Quaternion':
         r"""
         Constructs the conjugate of the quaternion, :math:`\vector{q}^*`.
@@ -167,7 +164,7 @@ class Quaternion:
                 q_4
             \end{bmatrix}
 
-        :see also: Markley & Crassidis, Eq. 2.91, pg 39
+        :see also: Markley & Crassidis, Eq. 2.91, pg 39 or Eq. A.13 pg 347
         :return: Conjugate of the quaternion
         """
         return Quaternion(np.concatenate((-self.vector, self.scalar)))
@@ -177,48 +174,108 @@ class Quaternion:
         Constructs the inverse of the quaternion, :math:`\vector{q}^{-1}`.
 
         .. math::
-            \vector{q}^{-1} \equiv \frac{\vector{q}^*}{\| \vector{q} \|}
+            \vector{q}^{-1} \equiv \frac{\vector{q}^*}{\| \vector{q} \|^2}
 
         :see also: Markley & Crassidis, Eq. 2.95, pg 39
         :return: Inverse of the quaternion
         """
-        return self.normalized(self.conj())
+        return self.normalize(self.conj())
 
     @property
     def psi_matrix(self) -> np.ndarray:
+        r"""
+        The 4x3 matrix, :math:`\Psi(\vector{q})`.
+
+        .. math::
+            \Psi(\vector{q}) & \equiv
+                \begin{bmatrix}
+                    q_4 I_3 - [\vector{q}_{1:3} \times] \\
+                    -\vector{q}_{1:3}^T \\
+                \end{bmatrix} 
+                =
+                \begin{bmatrix*}[r]
+                     q_4 &  q_3 & -q_2 \\
+                    -q_3 &  q_4 &  q_1 \\
+                     q_2 & -q_1 &  q_4 \\
+                    -q_1 & -q_2 & -q_3 \\
+                \end{bmatrix*} \\
+        
+        :see also: Markley & Crassidis, Eq. 2.88, pg. 38
+        """
         q = self._q.flatten()
         return np.array([
-            [q[3], q[2], -q[1]],
-            [-q[2], q[3], q[0]],
-            [q[1], -q[0], q[3]],
+            [ q[3],  q[2], -q[1]],
+            [-q[2],  q[3],  q[0]],
+            [ q[1], -q[0],  q[3]],
             [-q[0], -q[1], -q[2]],
         ])
 
     @property
     def xi_matrix(self) -> np.ndarray:
+        r"""
+        The 4x3 matrix, :math:`\Xi(\vector{q})`.
+
+        .. math::
+            \Xi(\vector{q}) & \equiv
+                \begin{bmatrix}
+                    q_4 I_3 + [\vector{q}_{1:3} \times] \\
+                    -\vector{q}_{1:3}^T \\
+                \end{bmatrix} 
+                =
+                \begin{bmatrix*}[r]
+                     q_4 & -q_3 &  q_2 \\
+                     q_3 &  q_4 & -q_1 \\
+                    -q_2 &  q_1 &  q_4 \\
+                    -q_1 & -q_2 & -q_3 \\
+                \end{bmatrix*} \\
+        
+        :see also: Markley & Crassidis, Eq. 2.87, pg. 38
+        """
         q = self._q.flatten()
         return np.array([
-            [q[3], -q[2], q[1]],
-            [q[2], q[3], -q[0]],
-            [-q[1], q[0], q[3]],
+            [ q[3], -q[2],  q[1]],
+            [ q[2],  q[3], -q[0]],
+            [-q[1],  q[0],  q[3]],
             [-q[0], -q[1], -q[2]],
         ])
 
     @property
     def cross_matrix(self) -> np.ndarray:
+        r"""
+        The matrix :math:`[\vector{q} \otimes]` used to implement the :math:`\otimes` product.
+        """
         return np.concatenate((self.psi_matrix, self._q), axis=1)
 
     @property
     def dot_matrix(self) -> np.ndarray:
+        r"""
+        The matrix :math:`[\vector{q} \odot]` used to implement the :math:`\odot` product.
+        """
         return np.concatenate((self.xi_matrix, self._q), axis=1)
 
     @classmethod
     def cross(cls, first: 'Quaternion|np.ndarray', second: 'Quaternion|np.ndarray') -> 'Quaternion':
         r"""
-        .. math::
-            \otimes
+        Implements the quaternion product :math:`\vector{q}_1 \otimes \vector{q}_2`.
 
-        :see also: Markley & Crassidis, Eqs. A.8a and A21.a, pg 347 and 349
+        This is Schuster's natural or NASA JPL definition of quaternion multiplication.
+
+        We can define a product matrix analogous to the cross product matrix
+        :math:`\vector{q}_1 \otimes \vector{q}_2 = [\vector{q}_1 \otimes] \vector{q}_2`, where
+
+        .. math::
+                [\vector{q}_1 \otimes] & \equiv 
+                    \begin{bmatrix}
+                        q_4 I_3 - [\vector{q}_{1:3} \times] & \vector{q}_{1:3} \\
+                        -\vector{q}_{1:3}^T & q_4 \\
+                    \end{bmatrix} 
+                    =
+                    \begin{bmatrix}
+                        \Psi(\vector{q}) & \vector{q}
+                    \end{bmatrix}
+        
+
+        :see also: Markley & Crassidis, Eqs 2.84a, 2.85, pg 38 and Eqs. A.8a, A21.a, pg 347 and 349
         """
         if isinstance(first, Quaternion) and isinstance(second, Quaternion):
             # q x q
@@ -235,10 +292,25 @@ class Quaternion:
     @classmethod
     def dot(cls, first: 'Quaternion|np.ndarray', second: 'Quaternion|np.ndarray') -> 'Quaternion':
         r"""
-        .. math::
-            \odot
+        Implements the quaternion product :math:`\vector{q}_1 \odot \vector{q}_2`.
 
-        :see also: Markley & Crassidis, Eqs. A.8b and A21.b, pgs 347 and 349
+        This is the Hamilton or traditional quaternion multiplication operator.
+
+        We can define a product matrix analogous to the cross product matrix
+        :math:`\vector{q}_1 \otimes \vector{q}_2 = [\vector{q}_1 \odot] \vector{q}_2`, where
+
+        .. math::
+                [\vector{q}_1 \odot] & \equiv 
+                    \begin{bmatrix}
+                        q_4 I_3 + [\vector{q}_{1:3} \times] & \vector{q}_{1:3} \\
+                        -\vector{q}_{1:3}^T & q_4 \\
+                    \end{bmatrix} 
+                    =
+                    \begin{bmatrix}
+                        \Xi(\vector{q}) & \vector{q}
+                    \end{bmatrix}
+
+        :see also: Markley & Crassidis, Eqs 2.84b, 2.86, pg 38 and Eqs. A.8b and A21.b, pgs 347 and 349
         """
         if isinstance(first, Quaternion) and isinstance(second, Quaternion):
             # q . q
@@ -256,13 +328,22 @@ class Quaternion:
     def eye(cls) -> 'Quaternion':
         r"""
         Creates the identity quaternion.
+
+        .. math::
+            \vector{I}_q \equiv \begin{bmatrix}
+                \vector{0}_3 \\
+                1
+            \end{bmatrix}
+
+        :see also: Markley & Crassidis, Eq. A.12, pg 347
+        :return: Identity quaternion, :math:`\vector{I}_q`.
         """
         return Quaternion(np.array([0, 0, 0, 1]))
 
     @classmethod
-    def normalized(cls, obj: 'Quaternion') -> 'Quaternion':
+    def normalize(cls, obj: 'Quaternion') -> 'Quaternion':
         r"""
-        Returns the quaternion, normalized.
+        Returns a normalized quaternion.
         """
         return obj / np.linalg.norm(obj._q) ** 2
 
@@ -272,9 +353,11 @@ class Quaternion:
         Computes the error quaternion.
 
         The error quaternion is defined as:
+
         .. math::
             \delta \vector{q} \equiv \vector{q}_1 \otimes \vector{q}_2^{-1}
 
+        :see also: Crassidis & Markley, Eq. A.45, pg 354
         :param q1: Calculated quaternion
         :param q2: Reference quaternion
         :return: Error quaternion
