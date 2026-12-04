@@ -231,7 +231,7 @@ class MissionModeMekf:
         theta.scalar = 1.0
 
         q_unnorm = Quaternion.cross(theta, q_prior)
-        self.attitude_est = Quaternion.normalized(q_unnorm)  # q_post
+        self.attitude_est = Quaternion.normalize(q_unnorm)  # q_post
         self.gyro_bias_est += self.state[3:, :]
 
         self.state[:] = 0
@@ -317,7 +317,7 @@ class MissionModeMekf:
             discrete_phi = np.eye(4) + 0.5 * dt * omega_matrix(om)
         # TODO: `@`` calls __array__ and not __rmatmul__, so the returned object is an array
         #   Look into `__array_ufunc__`. See https://numpy.org/doc/1.22/user/basics.dispatch.html
-        self.attitude_est = Quaternion.normalized(Quaternion(discrete_phi @ self.attitude_est))
+        self.attitude_est = Quaternion.normalize(Quaternion(discrete_phi @ self.attitude_est))
 
     def _propagate(self, ang_vel: np.ndarray):
         r"""
@@ -435,7 +435,7 @@ class MissionModeMekf:
         :param gyro_bias:
         :param covariance:
         """
-        self.attitude_est = Quaternion.normalized(attitude)
+        self.attitude_est = Quaternion.normalize(attitude)
         self.gyro_bias_est = gyro_bias.reshape((3,1)).copy()
         self.covariance = covariance
         self.state = np.zeros((6, 1))
@@ -452,5 +452,5 @@ class MissionModeMekf:
         :param observations: Attitude observations, used in the update step.
         """
         self._propagate(ang_vel)
-        self._update(observations)
+        # self._update(observations)
         self._reset()
