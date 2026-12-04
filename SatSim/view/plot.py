@@ -59,7 +59,7 @@ class Plot(ttk.Frame):
         super().__init__(parent, **kwargs)
         self.style = ttk.Style()
 
-        self.figure = Figure(figsize=(5, 4), dpi=100)
+        self.figure = Figure(figsize=(5, 4), dpi=100, layout="constrained")
         self.axs = self.figure.subplots(
             nrows=nrows, ncols=ncols,
             sharex=nrows > 1, sharey=ncols > 1,
@@ -67,7 +67,6 @@ class Plot(ttk.Frame):
             subplot_kw={"projection": projection},
         )
         self.ax = self.axs[0, 0]                 # convenience for the single-axes case
-        self._legend_bottom = None
 
         for ax in self.axs.flat:
             if isinstance(ax, Axes3D):
@@ -98,7 +97,7 @@ class Plot(ttk.Frame):
             for text in legend.get_texts():
                 text.set_color(c.fg)
 
-    def set_legend_below(self, bottom=0.1):
+    def set_legend_below(self):
         """
         Single-row legend beneath the figure, built from all axes' labeled
         artists. Duplicate labels are collapsed; clicking an entry toggles
@@ -120,11 +119,8 @@ class Plot(ttk.Frame):
         if entries:
             legend = self.figure.legend(
                 [a[0] for a in entries.values()], list(entries.keys()),
-                loc="lower center", ncol=len(entries), frameon=True,
+                loc="outside lower center", ncol=len(entries), frameon=True,
             )
-            self.figure.subplots_adjust(bottom=bottom)
-            self._legend_bottom = bottom
-
             for handle, text, artists in zip(legend.legend_handles,
                                              legend.get_texts(),
                                              entries.values()):
@@ -132,8 +128,6 @@ class Plot(ttk.Frame):
                 text.set_picker(True)
                 self._legend_map[handle] = (artists, handle, text)
                 self._legend_map[text] = (artists, handle, text)
-        else:
-            self._legend_bottom = None
 
         self._style_legends()
 
@@ -170,8 +164,4 @@ class Plot(ttk.Frame):
         self.canvas.draw_idle()
 
     def refresh(self):
-        if self.axs.size > 1:
-            # Respect the room reserved for the legend, if there is one
-            rect = (0, self._legend_bottom or 0, 1, 1)
-            self.figure.tight_layout(rect=rect)
         self.canvas.draw_idle()

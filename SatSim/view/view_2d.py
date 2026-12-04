@@ -1,6 +1,7 @@
 from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
 from matplotlib.lines import Line2D
+from matplotlib.ticker import FuncFormatter
 import numpy as np
 import tkinter as tk
 import ttkbootstrap as ttk
@@ -83,13 +84,17 @@ class View2D(ttk.Frame):
 
         self.paths: list[LineView] = []
 
-    def update_times(self, t_min, t_max):
+    def update_times(self, t_min, t_max, to_min=False):
         self.t_min = t_min
         self.t_max = t_max
         for path in self.paths:
             path.update(t_min, t_max)
+        
+        if to_min:
+            for ax in self.plot.axs.flatten():
+                ax.xaxis.set_major_formatter(FuncFormatter(func=lambda x, pos: f"{x / 60:.0f}"))
 
-        self.plot.set_legend_below(bottom=0.2)
+        self.plot.set_legend_below()
         self.plot.refresh()
 
     def add_positions(self, *args, **kwargs) -> None:
@@ -99,7 +104,7 @@ class View2D(ttk.Frame):
 
         self.update_times(self.t_min, self.t_max)
 
-        self.plot.set_legend_below(bottom=0.2)
+        self.plot.set_legend_below()
         self.plot.refresh()
 
     def clear(self) -> None:
@@ -109,7 +114,7 @@ class View2D(ttk.Frame):
         self.plot.ax.redraw_in_frame()
         self.t_min = None
         self.t_max = None
-        self.plot.set_legend_below(bottom=0.2)  # drops the now-empty legend
+        self.plot.set_legend_below()  # drops the now-empty legend
         self.plot.refresh()
 
 class ViewN(ttk.Frame):
@@ -129,14 +134,17 @@ class ViewN(ttk.Frame):
 
         self.paths: list[list[LineView]] = [[] for _ in range(self.n_plots)]
 
-    def update_times(self, t_min, t_max):
+    def update_times(self, t_min, t_max, to_min=False):
         self.t_min = t_min
         self.t_max = t_max
         for paths in self.paths:
             for path in paths:
                 path.update(t_min, t_max)
+        if to_min:
+            for ax in self.plot.axs.flatten():
+                ax.xaxis.set_major_formatter(FuncFormatter(func=lambda x, pos: f"{x / 60:.0f}"))
 
-        self.plot.set_legend_below(bottom=0.2)
+        self.plot.set_legend_below()
         self.plot.refresh()
 
     def _add(self, ax_idx: int, t: np.ndarray, x: np.ndarray, *args, **kwargs) -> None:
@@ -161,7 +169,7 @@ class ViewN(ttk.Frame):
             ax.redraw_in_frame()
         self.t_min = None
         self.t_max = None
-        self.plot.set_legend_below(bottom=0.2)  # drops the now-empty legend
+        self.plot.set_legend_below()
         self.plot.refresh()
 
 class ViewRpy(ViewN):

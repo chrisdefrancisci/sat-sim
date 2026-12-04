@@ -4,6 +4,10 @@ from SatSim.view.view_3d import View3D
 from SatSim.view.view_2d import View2D
 
 class OrbitView(ttk.Frame):
+    """
+    Creates a frame to hold 3D orbit visualization and 
+    local-vertical local-horizontal position, and velocity errors.
+    """
     def __init__(self, parent, *args, **kwargs):
         super().__init__(parent, *args, **kwargs)
         self.body = ttk.Frame(self)
