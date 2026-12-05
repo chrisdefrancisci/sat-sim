@@ -29,10 +29,11 @@ class Simulate:
         self.maneuvers: deque[ImpulseModel] = deque()
         self.orbits: list[OrbitDynamics] = []
         self.attitudes: list[AttitudeDynamics] = []
-        self.orbit_events = []
-        self.results = []
-        self.estimate = []
-        self.times = []
+
+        self.results = np.array([])
+        self.estimate = np.array([[]])
+        self.times = np.array([])
+        self.n_stars = np.array([])
 
         self.update_q: queue.Queue | None = None
         self.t_final = 0.0
@@ -56,8 +57,6 @@ class Simulate:
         self.impulse_results = []
         self.maneuvers = deque()
         self.orbits = []
-        self.orbit_events = []
-        self.results = []
         self.estimate = []
         self.pct_complete = 0.0
 
@@ -253,7 +252,7 @@ class Simulate:
         :return: The times (s) and positions in the geocentric reference frame in km.
         """
         time_idxs = (np.asarray(self.times) >= t_min) & (np.asarray(self.times) <= t_max)
-        return np.array(self.times)[time_idxs], self.states[orbit_idx * 6:orbit_idx * 6 + 3, time_idxs]
+        return np.array(self.times)[time_idxs], self.results[orbit_idx * 6:orbit_idx * 6 + 3, time_idxs]
 
     def get_full_positions(self, orbit_idx: int) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -263,7 +262,7 @@ class Simulate:
         """
         if len(self.times) == 0:
             return np.array([]), np.array([])
-        return np.array(self.times), self.states[orbit_idx * 6:orbit_idx * 6 + 3, :]
+        return np.array(self.times), self.results[orbit_idx * 6:orbit_idx * 6 + 3, :]
 
     def get_full_velocities(self, orbit_idx: int) -> tuple[np.ndarray, np.ndarray]:
         """
