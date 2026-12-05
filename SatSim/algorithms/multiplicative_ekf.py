@@ -222,7 +222,7 @@ class MissionModeMekf:
                 \vector{\hat{q}}^+ &= \frac{\vector{q}^*}{\| \vector{q}^* \|}
             \end{aligned}
 
-        Sets the KF rotation state, :math:`\Delta \vector{\vartheta}`, to 0.
+        Sets the KF rotation state, :math:`\delta \vector{\vartheta}`, to 0.
         :see also: Markley & Crassidis, Eqs.6.27 and 6.28, pg. 243
         """
         q_prior = self.attitude_est

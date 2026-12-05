@@ -33,7 +33,7 @@ class Simulate:
         self.results = np.array([])
         self.estimate = np.array([[]])
         self.times = np.array([])
-        self.n_stars = np.array([])
+        self.star_count = np.array([])
 
         self.update_q: queue.Queue | None = None
         self.t_final = 0.0
@@ -46,11 +46,6 @@ class Simulate:
     @property
     def attitude_end(self):
         return self.attitude_start + AttitudeDynamics.STATE_LENGTH
-
-    @property
-    def states(self) -> np.ndarray:
-        # TODO: deprecated, delete
-        return np.asarray(self.results)
 
     def _restart(self):
         self.times = []
@@ -178,6 +173,7 @@ class Simulate:
         sensor = StarTracker((1, 11), 36)
         self.meas = np.zeros((3, len(self.times)))
         self.meas[:, 0] = np.zeros(3)
+        self.star_count = np.zeros(len(self.times))
 
         estimator = MissionModeMekf(**config.estimator["constructor"])
         estimator.initialize(**config.estimator["init"])
@@ -218,6 +214,7 @@ class Simulate:
             # Construct measurements
             q = Quaternion(y[self.attitude_start:self.attitude_start + 4])
             meas_star = sensor.run(q)
+            self.star_count[i] = len(meas_star)
             # self.meas[:, i] = np.linalg.inv(attitude_matrix(q)) @ np.asarray(sum(m.body for m in meas)).flat
             # self.meas[:, i] = np.linalg.inv(attitude_matrix(q)) @ np.asarray(meas[0].body).flat
             q_meas = q_min(meas_star[0].reference, meas_star[0].body)
@@ -272,7 +269,7 @@ class Simulate:
         """
         if len(self.times) == 0:
             return np.array([]), np.array([])
-        return np.array(self.times), self.states[orbit_idx * 6 + 3:orbit_idx * 6 + 6, :]
+        return np.array(self.times), self.results[orbit_idx * 6 + 3:orbit_idx * 6 + 6, :]
 
     def get_pos_lvlh(self) -> tuple[np.ndarray, np.ndarray]:
         """
@@ -337,7 +334,7 @@ class Simulate:
         end_state_idx = start_state_idx + 4
         rpy = np.zeros((3, len(self.times)))
         for idx in range(0, len(self.times)):
-            rpy[:, idx] = quaternion_to_rpy(self.states[start_state_idx:end_state_idx, idx])
+            rpy[:, idx] = quaternion_to_rpy(self.results[start_state_idx:end_state_idx, idx])
 
         return np.array(self.times), rpy
 

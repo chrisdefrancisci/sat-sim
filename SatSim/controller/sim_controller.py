@@ -111,12 +111,15 @@ class SimController(ttk.Frame):
         _, vel_lvlh = self.model.get_vel_lvlh()
         self.view.vel_lvlh.add_positions(full_t, vel_lvlh, color=palette[1], label=labels[1])
 
-        # Update view - angle
+        # Update view - sensor plots
         _, rpy = self.model.get_attitude_rpy()
         self.view.view_rpy.add_rpy(full_t, np.rad2deg(rpy), color=palette[0], label="True Attitude")
         _, meas_rpy = self.model.get_meas()
         self.view.view_rpy.add_rpy(full_t, np.rad2deg(meas_rpy), color=palette[2], label="Measured Attitude")
         est_bounds = self.model.est_att_stddev
+        self.view.sensor_view.star_count.add_positions(full_t, np.vstack([full_t, self.model.star_count]), color=palette[2], label="Star Count")
+
+        # Update view - estimator plots
         self.view.view_ang_err.add_rpy_bounds(full_t, np.rad2deg(est_bounds), color=palette[1])
         est_rpy = self.model.est_att_err
         self.view.view_ang_err.add_rpy(full_t, np.rad2deg(est_rpy), color=palette[1], label="Estimated Attitude")

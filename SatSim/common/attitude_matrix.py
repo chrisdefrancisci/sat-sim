@@ -42,8 +42,8 @@ def quaternion_to_rpy(q: np.ndarray | Quaternion) -> np.ndarray:
         yaw = np.atan2(sign * att[0, 1], sign * att[0, 0]) # yaw = phi
         roll = np.atan2(sign * att[1, 2], sign * att[2, 2]) # roll = psi
         return np.array([roll, pitch, yaw])
-    # gimal lock case
-    # can compute eiether yaw or roll as above
+    # gimbal lock case
+    # can compute either yaw or roll as above
     roll = np.atan2(att[1, 2], att[2, 2]) # roll = psi
     if att[0, 2] >= 0:
         yaw = -roll + np.atan2(
