@@ -452,5 +452,5 @@ class MissionModeMekf:
         :param observations: Attitude observations, used in the update step.
         """
         self._propagate(ang_vel)
-        # self._update(observations)
+        self._update(observations)
         self._reset()

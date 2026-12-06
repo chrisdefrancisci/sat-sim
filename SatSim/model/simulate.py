@@ -32,6 +32,7 @@ class Simulate:
 
         self.results = np.array([])
         self.estimate = np.array([[]])
+        self.star_err = np.array([])
         self.times = np.array([])
         self.star_count = np.array([])
 
@@ -171,9 +172,8 @@ class Simulate:
         self.results[:, 0] = y.T
 
         sensor = StarTracker((1, 11), 36)
-        self.meas = np.zeros((3, len(self.times)))
-        self.meas[:, 0] = np.zeros(3)
         self.star_count = np.zeros(len(self.times))
+        self.star_err = np.zeros((3, len(self.times)))
 
         estimator = MissionModeMekf(**config.estimator["constructor"])
         estimator.initialize(**config.estimator["init"])
@@ -184,28 +184,6 @@ class Simulate:
         self.est_bias = np.zeros((3, len(self.times)))
         self.est_bias[:, 0] = config.estimator["init"]["gyro_bias"].flat
 
-        def q_min(a, b):
-            """Shortest-arc quaternion (scalar-first) such that C(q) a = b,
-            using the passive q2dcm from earlier."""
-            a = a.flat
-            b = b.flat
-            a = a / np.linalg.norm(a);
-            b = b / np.linalg.norm(b)
-            d = a @ b
-            if d < -1 + 1e-12:  # antiparallel: pick any perpendicular axis
-                n = np.cross(a, [1, 0, 0])
-                if np.linalg.norm(n) < 1e-6: n = np.cross(a, [0, 1, 0])
-                n /= np.linalg.norm(n)
-                return np.array([0, *(-n)])
-            q = np.array([*(-np.cross(a, b)), 1 + d])  # conjugate because q2dcm is passive
-            return q / np.linalg.norm(q)
-
-        def dcm2euler321(C):
-            yaw = np.arctan2(C[0, 1], C[0, 0])
-            pitch = -np.arcsin(np.clip(C[0, 2], -1, 1))
-            roll = np.arctan2(C[1, 2], C[2, 2])
-            return roll, pitch, yaw
-
         for i in range(1, n_steps + 1):
             # Solve the orbital and attitude dynamics for the 6DOF simulation at the current timestep
             y = self._advance_simulation((self.times[i - 1], self.times[i]), y)
@@ -215,11 +193,13 @@ class Simulate:
             q = Quaternion(y[self.attitude_start:self.attitude_start + 4])
             meas_star = sensor.run(q)
             self.star_count[i] = len(meas_star)
-            # self.meas[:, i] = np.linalg.inv(attitude_matrix(q)) @ np.asarray(sum(m.body for m in meas)).flat
-            # self.meas[:, i] = np.linalg.inv(attitude_matrix(q)) @ np.asarray(meas[0].body).flat
-            q_meas = q_min(meas_star[0].reference, meas_star[0].body)
-            roll, pitch, yaw = dcm2euler321(attitude_matrix(q_meas))
-            self.meas[:, i] = np.array([roll, pitch, yaw])
+
+            # TODO:clean up all of this star tracker stuff
+            body = meas_star[0].body
+            body_hat = attitude_matrix(q) @ meas_star[0].reference
+            bhat_x_b = np.cross(body_hat.flat, body.flat) # Approximate angular error for small angles
+            self.star_err[:, i] = bhat_x_b.flat
+            
             # TODO: add gyro noise, bias using noise model
             meas_gyro = y[self.attitude_start + 4:self.attitude_start + 7] + self.est_bias[:, 0]
             # Evaluate estimator
@@ -337,14 +317,6 @@ class Simulate:
             rpy[:, idx] = quaternion_to_rpy(self.results[start_state_idx:end_state_idx, idx])
 
         return np.array(self.times), rpy
-
-    def get_meas(self, attitude_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        return np.array(self.times), self.meas
-        # rpy = np.zeros((3, len(self.times)))
-        # for idx in range(0, len(self.times)):
-        # rpy[:, idx] = quaternion_to_rpy(Quaternion(self.meas[:, idx]))
-
-        # return np.array(self.times), rpy
 
     def get_est_att(self, attitude_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
         return np.array(self.times), self.est_att

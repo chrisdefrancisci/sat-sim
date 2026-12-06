@@ -13,8 +13,13 @@ def attitude_matrix(q: np.ndarray | Quaternion) -> np.ndarray:
     r"""
     Constructs the attitude matrix from a quaternion
 
+    .. math::
+        A(\vector{q}) = (q_4^2 - \| \vector{q}_{1:3} \|) I_3 
+            - 2 q_4 [\vector{q}_{1:3} \ times]
+            + 2 \vector{q}_{1:3} \vector{q}_{1:3}^T
+
     :see also: Markley & Cassidis, Eq. 2.124, pg 45
-    :param q: Description
+    :param q: Quaternion representation, :math:`\vector{q}`.
     :returns: Attitude Matrix, :math:`A`
     """    
     q = _validate(q)
