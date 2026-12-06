@@ -142,9 +142,9 @@ class MissionModeMekf:
         """
         a_mat = attitude_matrix(self.attitude_est)
         r_cross = cross_prod_matrix(reference)
-        return np.hstack((a_mat @ r_cross, np.zeros((3, 3))))
+        return np.hstack((cross_prod_matrix(a_mat @ reference), np.zeros((3, 3))))
 
-    def _compute_kalman_gain(self, reference: np.ndarray, sigma2: float) -> np.ndarray:
+    def _compute_kalman_gain(self, reference: np.ndarray, variance: float) -> np.ndarray:
         r"""
         Calculates the Kalman gain for the :math:`i^{th}` measurement at time :math:`t_k`.
 
@@ -154,13 +154,13 @@ class MissionModeMekf:
             K_k = P_k^- H_k^T \left[ H_k P_k^- H_k^T + \sigma_i^2 I_3 \right]^{-1}
         
         :param reference: Reference attitude for the current measurement, :math:`\vector{r}_i|_{t_k}`
-        :param sigma2: Variance of the current measurement, :math:`\sigma^2_i|_{t_k}`
+        :param variance: Variance of the current measurement, :math:`\sigma^2_i|_{t_k}`
         :return: Gain, :math:`K_k`
         """
         P = self.covariance  # prior
         H = self._compute_sensitivity_matrix(reference)
         # Innovation/residual covariance
-        S = H @ P @ H.T + sigma2 * np.eye(3)
+        S = H @ P @ H.T + variance * np.eye(3)
         K = P @ H.T @ np.linalg.inv(S)
         return K
 
