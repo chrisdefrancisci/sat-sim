@@ -21,8 +21,8 @@ class EstimatorView(ttk.Frame):
         main_pane.add(self.attitude_est, weight=1)
         main_pane.add(self.bias_est, weight=1)
 
-        self.attitude_est.plot.axs[0, 0].set_title('Attitude Estimate')
-        self.bias_est.plot.axs[0, 0].set_title('Bias Estimate')
+        # self.attitude_est.plot.axs[0, 0].set_title('Attitude Estimate')
+        # self.bias_est.plot.axs[0, 0].set_title('Bias Estimate')
 
     def update_times(self, t_min: float, t_max: float) -> None:
         self.attitude_est.update_times(t_min, t_max, to_min=True)

@@ -34,11 +34,7 @@ class SensorView(ttk.Frame):
         right_pane.add(self.gyro_err, weight=1)
         right_pane.add(self.gyro_bias, weight=1)
 
-        self.star_count.ax.set_title('Star Tracker Count')
         self.star_count.ax.set_ylabel('Count')
-        self.star_err.plot.axs[0, 0].set_title('Star Tracker Error')
-        self.gyro_err.plot.axs[0, 0].set_title('Gyro Error')
-        self.gyro_bias.plot.axs[0, 0].set_title('Gyro Bias')
 
     def update_times(self, t_min: float, t_max: float) -> None:
         self.star_count.update_times(t_min, t_max, to_min=True)

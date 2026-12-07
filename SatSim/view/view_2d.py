@@ -186,9 +186,9 @@ class ViewRpy(ViewN):
         self.ax_pitch: Axes = self.plot.axs[self.PITCH, 0]
         self.ax_yaw: Axes = self.plot.axs[self.YAW, 0]
 
-        self.ax_roll.set_ylabel("Roll")
-        self.ax_pitch.set_ylabel("Pitch")
-        self.ax_yaw.set_ylabel("Yaw")
+        self.ax_roll.set_ylabel("Roll (Deg)")
+        self.ax_pitch.set_ylabel("Pitch (Deg)")
+        self.ax_yaw.set_ylabel("Yaw (Deg)")
 
     # Convenience views onto the per-axis path lists
     @property
