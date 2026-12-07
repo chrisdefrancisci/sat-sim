@@ -128,21 +128,21 @@ class MissionModeMekf:
 
         .. math::
             H_k = \begin{bmatrix}
-                [A(\hat{\vector{q}}_k^-) \vector{r}_i \times ] & 0_{3 \times 3}
+                [ \hat{\vector{b}}^-_i \times ] & 0_{3 \times 3}
             \end{bmatrix}\bigr|_{t_k}
 
-        where the estimate of the measurement vector in the body frame is given by
+        where the estimate of the :math:`i^{th}` measurement vector in the body frame at time step :math:`k` is given by
 
         .. math::
-            \hat{\vector{b}}^- = A(\hat{\vector{q}}^-) \vector{r}
+            \hat{\vector{b}}^-_i = A(\hat{\vector{q}}^-_k) \vector{r}_i
 
         :see also: Markley & Crassidis, Eq. 6.51b, 6.53, and Fig 6.2; pgs.249, 261.
-        :param reference: The measurement vector in the reference frame.
+        :param reference: The measurement vector in the reference frame, :math:`\vector{r}_i`.
         :return: Sensitivity matrix, :math:`H_k(\hat{\vector{x}}_k^-)`.
         """
         a_mat = attitude_matrix(self.attitude_est)
-        r_cross = cross_prod_matrix(reference)
-        return np.hstack((cross_prod_matrix(a_mat @ reference), np.zeros((3, 3))))
+        body_est = a_mat @ reference
+        return np.hstack((cross_prod_matrix(body_est), np.zeros((3, 3))))
 
     def _compute_kalman_gain(self, reference: np.ndarray, variance: float) -> np.ndarray:
         r"""
