@@ -16,6 +16,8 @@ from SatSim.model.star_tracker import StarTracker
 
 
 class Simulate:
+    RTOL = 1e-9
+    TARGET, CHASER = 0, 1  # indices into self.orbits
 
     def __init__(self, settings: SettingsModel):
         self.settings = settings
@@ -42,42 +44,21 @@ class Simulate:
         self.orbits = []
         self.pct_complete = 0.0
 
-    @staticmethod
-    def _dynamics(t, y, self: 'Simulate') -> np.ndarray:
-        self._update_progress(t)
+    def _orbit_slice(self, idx: int) -> slice:
+        start = idx * OrbitDynamics.STATE_LEN
+        return slice(start, start + OrbitDynamics.STATE_LEN)
 
-        y_prime = np.zeros(y.shape)
-        for orbit_idx, orbit in enumerate(self.orbits):
-            start_state_idx = orbit_idx * OrbitDynamics.STATE_LEN
-            end_state_idx = start_state_idx + OrbitDynamics.STATE_LEN
-            y_prime[start_state_idx:end_state_idx] = OrbitDynamics.dynamics(t, y[start_state_idx:end_state_idx])
+    def _attitude_slice(self, idx: int) -> slice:
+        start = self.attitude_start + idx * AttitudeDynamics.STATE_LENGTH
+        return slice(start, start + AttitudeDynamics.STATE_LENGTH)
 
-        for attitude_idx, attitude in enumerate(self.attitudes):
-            moi = attitude.moi_tensor
-            start_state_idx = attitude_idx * AttitudeDynamics.STATE_LENGTH + self.attitude_start
-            end_state_idx = start_state_idx + AttitudeDynamics.STATE_LENGTH
-            y_prime[start_state_idx:end_state_idx] = AttitudeDynamics.dynamics(t, y[start_state_idx:end_state_idx], moi)
-
-        return y_prime
-
-    @staticmethod
-    def _impulse_event(t, y, self: 'Simulate') -> float:
-        if len(self.maneuvers) > 0:
-            return t - self.maneuvers[0].time
-        else:
-            return 1
-
-    def _get_max_period(self, y0) -> float:
-        return np.max([OrbitModel.from_pos_vel(y0[i * 6:i * 6 + 3], y0[i * 6 + 3:i * 6 + 6]).period for i in
-                       range(0, len(self.orbits))])
-
-    def _update_progress(self, t: np.floating):
+    def _update_progress(self, t: float):
         """
-        Adds a payload to the queue with the percent complete. 
-        
+        Adds a payload to the queue with the percent complete.
+
         Adding to the queue is a very slow operation so we only do it every few percent.
-        
-        :param t: Description
+
+        :param t: Current simulation time
         """
         if t == 0.0 or self.update_q is None:
             return
@@ -86,45 +67,77 @@ class Simulate:
             self.pct_complete = pct
             self.update_q.put(("progress", pct))
 
-    def _apply_maneuvers(self, t, y) -> np.ndarray:
+    def _apply_maneuvers(self, y_chaser: np.ndarray) -> np.ndarray:
         r"""
         Apply all maneuvers scheduled at the time of the first pending one.
-        
-        :param t: The maneuver time
-        :param y: State vector
-        :return: Update state vector with :math:`\Delta v` applied.
+
+        :param y_chaser: Chaser orbit state [r, v]
+        :return: Updated chaser state with :math:`\Delta v` applied.
         """
         if not self.maneuvers:
-            return y
+            return y_chaser
 
         burn_time = self.maneuvers[0].time
         while self.maneuvers and self.maneuvers[0].time == burn_time:
             man = self.maneuvers.popleft()
-            v = y[9:12]
-            y[9:12] = v + v / np.linalg.norm(v) * man.delta_v
+            v = y_chaser[3:6]
+            y_chaser[3:6] = v + v / np.linalg.norm(v) * man.delta_v
             self.dv_current += man.delta_v
-        return y
+        return y_chaser
 
-    def _advance_simulation(self, t_span: tuple[np.floating, np.floating], y: np.ndarray) -> np.ndarray:
-        """
-        Integrate the dynamics across t_span, restarting the solver if it is interrupted by a terminal event.
-        
-        Note that if :code:`solve_ivp`'s argument for relative tolerance, `rtol`, is not sufficiently small, this will not work.
+    def _advance_ivp(self, fun, t_span, y, args=()) -> np.ndarray:
+        """Integrate one independent subsystem across t_span."""
+        sol = solve_ivp(fun, t_span, y, args=args, rtol=self.RTOL)
+        return sol.y[:, -1].copy()
 
-        :param t_span: Time span, (start, end) tuple.
-        :param y: The initial state at t_span[0]
-        :return: The final state at t_span[1]
+    def _advance_chaser(self, t_span, y: np.ndarray) -> np.ndarray:
         """
+        Integrate the chaser orbit across t_span, restarting the solver whenever it is
+        interrupted by a maneuver event.
+
+        Note that if :code:`rtol` is not sufficiently small, this will not work.
+        """
+        def impulse_event(t, y):
+            return t - self.maneuvers[0].time if self.maneuvers else 1.0
+        impulse_event.terminal = True
+        impulse_event.direction = 1
+
         t = t_span[0]
         while t < t_span[1]:
             sol = solve_ivp(
-                self._dynamics, (t, t_span[1]), y, args=(self,),
-                rtol=1e-9, events=self._impulse_event,
+                OrbitDynamics.dynamics, (t, t_span[1]), y,
+                rtol=self.RTOL, events=impulse_event,
             )
             t, y = sol.t[-1], sol.y[:, -1].copy()
             if sol.status == 1:  # terminated by an event
-                y = self._apply_maneuvers(t, y)
+                y = self._apply_maneuvers(y)
         return y
+
+    def _advance_simulation(self, t_span: tuple[float, float], y: np.ndarray) -> np.ndarray:
+        """
+        Advance each independent state (individual orbits and attitude) across t_span
+        with its own solve_ivp call.
+
+        :param t_span: Time span, (start, end) tuple.
+        :param y: The full state vector at t_span[0]
+        :return: The full state vector at t_span[1]
+        """
+        y_next = np.empty_like(y)
+
+        for idx in range(len(self.orbits)):
+            s = self._orbit_slice(idx)
+            if idx == self.CHASER:
+                y_next[s] = self._advance_chaser(t_span, y[s])
+            else:
+                y_next[s] = self._advance_ivp(OrbitDynamics.dynamics, t_span, y[s])
+
+        for idx, attitude in enumerate(self.attitudes):
+            s = self._attitude_slice(idx)
+            y_next[s] = self._advance_ivp(
+                AttitudeDynamics.dynamics, t_span, y[s], args=(attitude.moi_tensor,)
+            )
+
+        return y_next
 
     def run_simulation(self, update_q: queue.Queue):
         r"""
@@ -141,8 +154,6 @@ class Simulate:
                                            #    np.array([[0.001, 0.005, 0.01]]).T,
                                            MoiTensorCube(1, 0.001))]  # TODO: make configurable
         self.maneuvers = deque(sorted(config.maneuvers, key=lambda x: x.time))
-        self._impulse_event.terminal = True
-        self._impulse_event.direction = 1
 
         t0 = 0.0
         self.t_final = config.sim_time
@@ -165,10 +176,14 @@ class Simulate:
                             result.chaser_orbit, 
                             result.chaser_attitude])
         
-        y = self._apply_maneuvers(t0, y)  # Apply any maneuvers at t = 0
+        # Apply any maneuvers scheduled at t = 0
+        if self.maneuvers and self.maneuvers[0].time <= t0:
+            s = self._orbit_slice(self.CHASER)
+            y[s] = self._apply_maneuvers(y[s])
 
         for i in range(1, n_steps + 1):
             result = results[i]
+            self._update_progress(results.time[i])
             # Solve the orbital and attitude dynamics for the 6DOF simulation at the current timestep
             y = self._advance_simulation((results.time[i - 1], results.time[i]), y)
             result.target_orbit = y[0 * 6:0 * 6 + 6]
