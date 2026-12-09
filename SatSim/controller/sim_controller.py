@@ -5,6 +5,7 @@ import tkinter as tk
 import ttkbootstrap as ttk
 
 from SatSim.controller.time_slider import TimeSlider
+from SatSim.model.results import Results
 from SatSim.model.simulate import Simulate
 from SatSim.view.view_results import ResultsView
 
@@ -86,7 +87,7 @@ class SimController(ttk.Frame):
 
         self._poll_queue()
 
-    def _display_result(self):
+    def _display_result(self, results: Results):
         # Re-enable UI elements
         self.run_button.config(state="enabled")
         self.progress["value"] = 100
@@ -95,38 +96,35 @@ class SimController(ttk.Frame):
         self.time_slider.grid()
         self.time_slider.lift()
 
+        t = results.time
         # Update view - 3D
         palette = [ttk.Style().colors.get(c) for c in ttk.Style().colors]
-        labels = ['Target', 'Chaser']
-        for idx in range(0, len(self.model.orbits)):
-            full_t, full_pos = self.model.get_full_positions(idx)
-            self.view.view3d.add_orbit(full_t, full_pos, color=palette[idx % len(palette)], label=labels[idx])
+        self.view.view3d.add_orbit(t, results.target_orbit[0:3, :], color=palette[0], label="Target")
+        self.view.view3d.add_orbit(t, results.chaser_orbit[0:3, :], color=palette[1], label="Chaser")
 
-        for impulse in self.model.impulse_results:
-            self.view.view3d.add_impulse(impulse.time, impulse.pos, edgecolors=palette[1])
+        for idx in np.nonzero(results.delta_v)[0]:
+            result = results[idx]
+            self.view.view3d.add_impulse(result.time, result.chaser_orbit[0:3], edgecolors=palette[1])
 
         # Update view - pos error
-        _, pos_lvlh = self.model.get_pos_lvlh()
-        self.view.pos_lvlh.add_positions(full_t, pos_lvlh, color=palette[1], label=labels[1])
-        _, vel_lvlh = self.model.get_vel_lvlh()
-        self.view.vel_lvlh.add_positions(full_t, vel_lvlh, color=palette[1], label=labels[1])
+        pos_lvlh = self.model.get_pos_lvlh(results)
+        self.view.pos_lvlh.add_positions(t, pos_lvlh, color=palette[1], label="Chaser")
+        vel_lvlh = self.model.get_vel_lvlh(results)
+        self.view.vel_lvlh.add_positions(t, vel_lvlh, color=palette[1], label="Chaser")
 
         # Update view - sensor plots
-        _, rpy = self.model.get_attitude_rpy() # TODO: plot true attitude with np.rad2deg(rpy)
-        est_bounds = self.model.est_att_stddev
-        self.view.sensor_view.star_count.add_positions(full_t, np.vstack([full_t, self.model.star_count]), color=palette[2], label="Star Count")
-        self.view.sensor_view.star_err.add_rpy(full_t, np.rad2deg(self.model.star_err), color=palette[2], label="Star Error")
+        self.view.sensor_view.star_count.add_positions(t, np.vstack([t, results.star_count]), color=palette[2], label="Star Count")
+        self.view.sensor_view.star_err.add_rpy(t, np.rad2deg(results.star_error), color=palette[2], label="Star Error")
 
         # Update view - estimator plots
-        self.view.view_ang_err.add_rpy(full_t, np.rad2deg(self.model.est_att_err), color=palette[1], label="Estimated Attitude Error")
-        self.view.view_ang_err.add_rpy_bounds(full_t, np.rad2deg(est_bounds), color=palette[1], label="Estimated Attitude Error")
+        self.view.view_ang_err.add_rpy(t, np.rad2deg(results.est_attitude_err), color=palette[1], label="Estimated Attitude Error")
+        self.view.view_ang_err.add_rpy_bounds(t, np.rad2deg(results.est_attitude_bounds), color=palette[1], label="Estimated Attitude Error")
 
         # Update view - budget
-        full_t, full_dv = self.model.get_delta_v()
-        self.view.delta_v.add_positions(np.asarray(full_t), np.vstack([full_t, full_dv]), color=palette[1])
+        self.view.delta_v.add_positions(t, np.vstack([t, np.cumsum(np.abs(results.delta_v))]), color=palette[1])
 
         # Update controller
-        self.total_duration.set(self.model.get_total_duration())
+        self.total_duration.set(results.time[-1] - results.time[0])
         self._set_range(0.0, self.total_duration.get())
         self.info.config(text=f"Total simulated span ≈ {self.total_duration.get() / 60:.1f} min")
 
@@ -142,7 +140,7 @@ class SimController(ttk.Frame):
                 self.run_button.config(state="normal")
                 self.time_slider.lift()
                 self.update_idletasks()
-                self._display_result()
+                self._display_result(payload)
                 return
             elif kind == "error":
                 self.prog_label.config(text=f"Error: {payload}")

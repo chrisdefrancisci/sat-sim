@@ -7,34 +7,23 @@ from scipy.integrate import solve_ivp
 from SatSim.algorithms.multiplicative_ekf import AttitudeObservationVec, MissionModeMekf
 from SatSim.common.quaternion import Quaternion
 from SatSim.common.attitude_matrix import attitude_matrix, quaternion_to_rpy
-from SatSim.model.settings_model import SettingsModel
 from SatSim.model.attitude_dynamics import AttitudeDynamics, MoiTensorCube
 from SatSim.model.orbit_dynamics import OrbitDynamics
 from SatSim.model.orbit_model import ImpulseModel, OrbitModel
+from SatSim.model.results import Results, ResultView
+from SatSim.model.settings_model import SettingsModel
 from SatSim.model.star_tracker import StarTracker
-
-
-class ImpulseResultsModel:
-    def __init__(self, time: float, pos: np.ndarray, magnitude: float):
-        self.time = time
-        self.pos = pos
-        self.magnitude = abs(magnitude)
 
 
 class Simulate:
 
     def __init__(self, settings: SettingsModel):
         self.settings = settings
-        self.impulse_results: list[ImpulseResultsModel] = []
         self.maneuvers: deque[ImpulseModel] = deque()
         self.orbits: list[OrbitDynamics] = []
         self.attitudes: list[AttitudeDynamics] = []
 
-        self.results = np.array([])
-        self.estimate = np.array([[]])
-        self.star_err = np.array([])
-        self.times = np.array([])
-        self.star_count = np.array([])
+        self.dv_current: float = 0.0 # Helper to get delta-v out of solver
 
         self.update_q: queue.Queue | None = None
         self.t_final = 0.0
@@ -49,11 +38,8 @@ class Simulate:
         return self.attitude_start + AttitudeDynamics.STATE_LENGTH
 
     def _restart(self):
-        self.times = []
-        self.impulse_results = []
         self.maneuvers = deque()
         self.orbits = []
-        self.estimate = []
         self.pct_complete = 0.0
 
     @staticmethod
@@ -116,7 +102,7 @@ class Simulate:
             man = self.maneuvers.popleft()
             v = y[9:12]
             y[9:12] = v + v / np.linalg.norm(v) * man.delta_v
-            self.impulse_results.append(ImpulseResultsModel(t, y[6:9].copy(), man.delta_v))
+            self.dv_current += man.delta_v
         return y
 
     def _advance_simulation(self, t_span: tuple[np.floating, np.floating], y: np.ndarray) -> np.ndarray:
@@ -159,104 +145,70 @@ class Simulate:
         self._impulse_event.direction = 1
 
         t0 = 0.0
-        y = np.concatenate([orbit.initial_state() for orbit in self.orbits])
-        att0 = np.concatenate([attitude.initial_state() for attitude in self.attitudes])
-        y = np.concatenate((y, att0))
-
-        y = self._apply_maneuvers(t0, y)  # Apply any maneuvers at t = 0
-
         self.t_final = config.sim_time
         n_steps = round(self.t_final / dt)
-        self.times = np.arange(0, n_steps + 1) * dt
-        self.results = np.zeros((len(y), len(self.times)))
-        self.results[:, 0] = y.T
+        results = Results(n_steps + 1)
+        results.time = np.arange(0, len(results)) * dt
 
         sensor = StarTracker((1, 11), 36)
-        self.star_count = np.zeros(len(self.times))
-        self.star_err = np.zeros((3, len(self.times)))
 
         estimator = MissionModeMekf(**config.estimator["constructor"])
         estimator.initialize(**config.estimator["init"])
-        self.est_att = np.zeros((4, len(self.times)))
-        self.est_att[:, 0] = np.array([0, 0, 0, 1])
-        self.est_att_err = np.zeros((3, len(self.times)))
-        self.est_att_stddev = np.zeros((3, len(self.times)))
-        self.est_bias = np.zeros((3, len(self.times)))
-        self.est_bias[:, 0] = config.estimator["init"]["gyro_bias"].flat
+
+        result = results[0]
+        result.target_orbit = self.orbits[0].initial_state()
+        result.chaser_orbit = self.orbits[1].initial_state()
+        result.chaser_attitude = self.attitudes[0].initial_state()
+        result.gyro_bias= config.estimator["init"]["gyro_bias"].flatten()
+
+        y = np.concatenate([result.target_orbit, 
+                            result.chaser_orbit, 
+                            result.chaser_attitude])
+        
+        y = self._apply_maneuvers(t0, y)  # Apply any maneuvers at t = 0
 
         for i in range(1, n_steps + 1):
+            result = results[i]
             # Solve the orbital and attitude dynamics for the 6DOF simulation at the current timestep
-            y = self._advance_simulation((self.times[i - 1], self.times[i]), y)
-            self.results[:, i] = y
+            y = self._advance_simulation((results.time[i - 1], results.time[i]), y)
+            result.target_orbit = y[0 * 6:0 * 6 + 6]
+            result.chaser_orbit = y[1 * 6:1 * 6 + 6]
+            result.chaser_attitude = y[self.attitude_start:self.attitude_start + 7]
+            result.delta_v = self.dv_current
+            self.dv_current = 0
 
             # Construct measurements
             q = Quaternion(y[self.attitude_start:self.attitude_start + 4])
             meas_star = sensor.run(q)
-            self.star_count[i] = len(meas_star)
+            result.star_count = len(meas_star)
 
             # TODO:clean up all of this star tracker stuff
             body = meas_star[0].body
             body_hat = attitude_matrix(q) @ meas_star[0].reference
             bhat_x_b = np.cross(body_hat.flat, body.flat) # Approximate angular error for small angles
-            self.star_err[:, i] = bhat_x_b.flat
+            result.star_error = bhat_x_b.flatten()
             
             # TODO: add gyro noise, bias using noise model
-            meas_gyro = y[self.attitude_start + 4:self.attitude_start + 7] + self.est_bias[:, 0]
+            meas_gyro = y[self.attitude_start + 4:self.attitude_start + 7] # + bias
+            
             # Evaluate estimator
             estimator.run(meas_gyro, meas_star)
-            self.est_att[:, i] = np.asarray(estimator.attitude_est).copy().flat
-            self.est_att_err[:, i] = Quaternion.error(Quaternion(self.est_att[:, i]), q).vector.flat
-            self.est_att_stddev[:, i] = np.sqrt(np.diag(estimator.covariance[0:3, 0:3])).flat
-            self.est_bias[:, i] = estimator.gyro_bias_est.copy().flat
+            est_att = np.asarray(estimator.attitude_est).copy()
+            result.est_attitude_err = Quaternion.error(Quaternion(est_att), q).vector.flatten()
+            result.est_attitude_bounds = np.sqrt(np.diag(estimator.covariance[0:3, 0:3])).flatten()
+            est_bias = estimator.gyro_bias_est.copy()
 
             # Evaluate controller
 
-        update_q.put(("done", []))
+        update_q.put(("done", results))
 
-    def get_total_duration(self) -> float:
-        """
-
-        :return: Time duration (s)
-        """
-        return self.times[-1] - self.times[0]
-
-    def get_positions(self, orbit_idx: int, t_min: float, t_max: float) -> tuple[np.ndarray, np.ndarray]:
-        """
-
-        :param orbit_idx:
-        :param t_min:
-        :param t_max:
-        :return: The times (s) and positions in the geocentric reference frame in km.
-        """
-        time_idxs = (np.asarray(self.times) >= t_min) & (np.asarray(self.times) <= t_max)
-        return np.array(self.times)[time_idxs], self.results[orbit_idx * 6:orbit_idx * 6 + 3, time_idxs]
-
-    def get_full_positions(self, orbit_idx: int) -> tuple[np.ndarray, np.ndarray]:
-        """
-
-        :param orbit_idx:
-        :return: The times (s) and positions in the geocentric reference frame in km.
-        """
-        if len(self.times) == 0:
-            return np.array([]), np.array([])
-        return np.array(self.times), self.results[orbit_idx * 6:orbit_idx * 6 + 3, :]
-
-    def get_full_velocities(self, orbit_idx: int) -> tuple[np.ndarray, np.ndarray]:
-        """
-
-        :param orbit_idx:
-        :return: The times (s) and velocities in the geocentric reference frame in km.
-        """
-        if len(self.times) == 0:
-            return np.array([]), np.array([])
-        return np.array(self.times), self.results[orbit_idx * 6 + 3:orbit_idx * 6 + 6, :]
-
-    def get_pos_lvlh(self) -> tuple[np.ndarray, np.ndarray]:
+    @staticmethod
+    def get_pos_lvlh(results: Results) -> np.ndarray:
         """
         """
-        _, r_target = self.get_full_positions(0)
-        _, v_target = self.get_full_velocities(0)
-        t, r_chaser = self.get_full_positions(1)
+        r_target = results.target_orbit[0:3, :]
+        v_target = results.target_orbit[3:, :]
+        r_chaser = results.chaser_orbit[0:3, :]
 
         err_eci = r_target - r_chaser
         # Create unit vectors in radial, cross track, and in-track direction
@@ -269,15 +221,16 @@ class Simulate:
         rotation = np.stack((radial, in_track, cross_track), axis=0)  # Should have (3,3,N) shape
         # Back to (3, N) shape
         err_lvlh = np.einsum('ijn,jn->in', rotation, err_eci)
-        return t, err_lvlh
+        return err_lvlh
 
-    def get_vel_lvlh(self) -> tuple[np.ndarray, np.ndarray]:
+    @staticmethod
+    def get_vel_lvlh(results: Results) -> np.ndarray:
         """
         """
-        _, r_target = self.get_full_positions(0)
-        _, v_target = self.get_full_velocities(0)
-        _, r_chaser = self.get_full_positions(1)
-        t, v_chaser = self.get_full_velocities(1)
+        r_target = results.target_orbit[0:3, :]
+        v_target = results.target_orbit[3:, :]
+        r_chaser = results.chaser_orbit[0:3, :]
+        v_chaser = results.chaser_orbit[3:, :]
 
         r_diff_eci = r_target - r_chaser
         err_eci = v_chaser - v_target
@@ -296,27 +249,16 @@ class Simulate:
         omega_lvlh = np.einsum('ijn,jn->in', rotation, omega_eci)
 
         v_lvlh = np.einsum('ijn,jn->in', rotation, err_eci) - np.cross(omega_lvlh, r_diff_lvlh, axis=0)
-        return t, v_lvlh
+        return v_lvlh
 
-    def get_delta_v(self) -> tuple[np.ndarray, np.ndarray]:
+    @staticmethod
+    def get_delta_v(results: Results) -> np.ndarray:
         # Interpolate delta-v
         dv_t = list([0.0])
         dv_t.extend([impulse.time for impulse in self.impulse_results])
         dv_dv = list([0.0])
         dv_dv.extend(list(itertools.accumulate([abs(impulse.magnitude) for impulse in self.impulse_results])))
-        dv_idx = np.searchsorted(dv_t, np.asarray(self.times), side="right") - 1
+        dv_idx = np.searchsorted(dv_t, np.asarray(results.time), side="right") - 1
         dv_idx = np.clip(dv_idx, 0, None)
         dv = np.asarray(dv_dv)[dv_idx]
-        return np.array(self.times), dv
-
-    def get_attitude_rpy(self, attitude_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        start_state_idx = attitude_idx * AttitudeDynamics.STATE_LENGTH + len(self.orbits) * OrbitDynamics.STATE_LEN
-        end_state_idx = start_state_idx + 4
-        rpy = np.zeros((3, len(self.times)))
-        for idx in range(0, len(self.times)):
-            rpy[:, idx] = quaternion_to_rpy(self.results[start_state_idx:end_state_idx, idx])
-
-        return np.array(self.times), rpy
-
-    def get_est_att(self, attitude_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
-        return np.array(self.times), self.est_att
+        return dv
